@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import { ArrowLeft } from 'lucide-react'
+import { ArrowLeft, Bookmark } from 'lucide-react'
 import { Menu, type MenuItem } from '../components/ui/Menu'
 
 /**
@@ -25,9 +25,11 @@ export interface ReaderTool {
 
 const spring = { type: 'spring', stiffness: 460, damping: 38 } as const
 
-export function ReaderIsland({ show, title, sub, onBack, bottom, clock, tools }: {
+export function ReaderIsland({ show, title, marked, sub, onBack, bottom, clock, tools }: {
   show: boolean
   title: string
+  /** This page is bookmarked. */
+  marked?: boolean
   sub?: ReactNode
   onBack: () => void
   /** Where you are: the page and the sectioned progress. */
@@ -73,7 +75,24 @@ export function ReaderIsland({ show, title, sub, onBack, bottom, clock, tools }:
                 <ArrowLeft className="size-[18px]" />
               </button>
               <div className="min-w-0 flex-1">
-                <div className="truncate text-label-sm text-ink">{title}</div>
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <span className="truncate text-label-sm text-ink">{title}</span>
+                  <AnimatePresence>
+                    {marked && (
+                      <motion.span
+                        key="bm"
+                        initial={{ opacity: 0, scale: 0.4, y: -4 }}
+                        animate={{ opacity: 1, scale: 1, y: 0 }}
+                        exit={{ opacity: 0, scale: 0.4 }}
+                        transition={spring}
+                        className="shrink-0"
+                        title="This page is bookmarked"
+                      >
+                        <Bookmark className="size-3.5 fill-link text-link" aria-label="Bookmarked" />
+                      </motion.span>
+                    )}
+                  </AnimatePresence>
+                </div>
                 {sub && <div className="truncate text-body-sm text-mute">{sub}</div>}
               </div>
               {clock && <div className="pointer-events-auto">{clock}</div>}

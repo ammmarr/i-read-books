@@ -1074,6 +1074,17 @@ function ReaderView({ book, doc, openAt, onReflow }: { book: Book; doc: PDFDocum
       toast({ id: 'bm', message: `Page ${currentPage + 1} bookmarked`, description: chapter, duration: 1800 })
     }
   }, [bookmarks, currentPage, book.id, toast, chapter])
+  // The ribbon on a page: take that page's bookmark off (with an undo).
+  const unbookmark = useCallback(
+    async (page: number) => {
+      const gone = bookmarks.filter((b) => b.page === page)
+      if (!gone.length) return
+      vibrate(10)
+      await db.bookmarks.bulkDelete(gone.map((b) => b.id))
+      toast({ id: 'bm', message: 'Bookmark removed', description: `Page ${page + 1}`, duration: 3000, action: { label: 'Undo', onClick: () => void db.bookmarks.bulkPut(gone) } })
+    },
+    [bookmarks, toast],
+  )
 
   // ── Search ────────────────────────────────────────────────────────────
   const [query, setQuery] = useState('')
@@ -1764,6 +1775,7 @@ function ReaderView({ book, doc, openAt, onReflow }: { book: Book; doc: PDFDocum
         flashHighlightId={flashId}
         hits={hitsByPage.get(i) ?? NO_PAGE_HITS}
         bookmarked={bmPages.has(i)}
+        onUnbookmark={unbookmark}
         night={pageTheme === 'night'}
         onCurrentHitRect={onCurrentHitRect}
         onLink={followLink}
@@ -1815,6 +1827,7 @@ function ReaderView({ book, doc, openAt, onReflow }: { book: Book; doc: PDFDocum
       <ReaderIsland
         show={chrome}
         title={book.title}
+        marked={bookmarked}
         sub={chapter ?? book.author ?? undefined}
         onBack={() => leaveReader(navigate)}
         bottom={

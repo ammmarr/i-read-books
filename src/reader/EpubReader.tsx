@@ -28,7 +28,7 @@ import { HL_COLORS, HighlightPopover, SelectionToolbar, type ShareTo } from './H
 import { DefinePopover, type DefineTarget } from './DefinePopover'
 import { ReaderSidebar, type SidebarTab } from './ReaderSidebar'
 import { SearchPanel } from './SearchPanel'
-import { ElsewherePill, GoToPage, leaveReader, PlacePill, SectionScrubber } from './ReaderControls'
+import { ElsewherePill, GoToPage, leaveReader, PlacePill, SectionScrubber, BookmarkRibbon } from './ReaderControls'
 import type { Match } from './textIndex'
 import { sentenceAround } from './wordAt'
 import type { OpenAt } from './Reader'
@@ -1113,6 +1113,8 @@ export function EpubReader({ book, ebook, openAt }: { book: Book; ebook: Foliate
   return (
     <div className="relative h-dvh overflow-hidden" style={{ background: look.desk }}>
       <div ref={host} className="absolute inset-x-0 bottom-[var(--safe-area-inset-bottom,env(safe-area-inset-bottom))] top-[var(--safe-area-inset-top,env(safe-area-inset-top))]" />
+      {/* this screen is bookmarked: a ribbon from the top edge */}
+      <BookmarkRibbon show={!!markedHere} onRemove={() => void toggleBookmark()} className="right-14 sm:right-20" />
       {!ready && (
         <div className="pointer-events-none absolute inset-0 grid place-items-center px-6 text-center">
           <p className="text-body-md" style={{ color: pal.fg, opacity: 0.55 }}>
@@ -1144,6 +1146,7 @@ export function EpubReader({ book, ebook, openAt }: { book: Book; ebook: Foliate
       <ReaderIsland
         show={chrome}
         title={book.title}
+        marked={!!markedHere}
         sub={
           <>
             {chapter ?? book.author ?? ' '}

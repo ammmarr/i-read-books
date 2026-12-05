@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState, type CSSProperties } from 'react'
 import type { NavigateFunction } from 'react-router'
 import { AnimatePresence, motion } from 'motion/react'
-import { CornerUpLeft, MonitorSmartphone, X as XIcon } from 'lucide-react'
+import { BookmarkCheck, CornerUpLeft, MonitorSmartphone, X as XIcon } from 'lucide-react'
 
 /** What the PDF and EPUB readers share: leaving, the page scrubber, the page box, and the "you were here" pills. */
 
@@ -289,5 +289,34 @@ export function SectionScrubber({
         </span>
       </div>
     </div>
+  )
+}
+
+
+/**
+ * The ribbon on a bookmarked page: it hangs from the top edge with a bookmark
+ * in it, drops in when you bookmark the page and lifts away when you don't.
+ * Click it to take the bookmark off.
+ */
+export function BookmarkRibbon({ show, onRemove, className = '' }: { show: boolean; onRemove?: () => void; className?: string }) {
+  return (
+    <AnimatePresence>
+      {show && (
+        <motion.button
+          type="button"
+          aria-label="Bookmarked. Remove bookmark"
+          title="Bookmarked. Click to remove"
+          onClick={onRemove}
+          disabled={!onRemove}
+          initial={{ y: '-100%' }}
+          animate={{ y: 0 }}
+          exit={{ y: '-100%' }}
+          transition={{ type: 'spring', stiffness: 520, damping: 30 }}
+          className={`group/rb absolute top-0 z-30 flex h-12 w-8 justify-center bg-link pt-2.5 text-white shadow-[0_2px_6px_-1px_rgba(0,0,0,0.35)] outline-none transition-[height] [clip-path:polygon(0_0,100%_0,100%_100%,50%_80%,0_100%)] enabled:hover:h-14 disabled:cursor-default ${className}`}
+        >
+          <BookmarkCheck className="size-4" strokeWidth={2.25} />
+        </motion.button>
+      )}
+    </AnimatePresence>
   )
 }

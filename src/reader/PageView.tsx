@@ -6,6 +6,7 @@ import type { Highlight, NormRect } from '../db/db'
 import { rangeFor, type DocText } from './textIndex'
 import { pictureLayers } from './pictures'
 import { guardSelection } from './selectionGuard'
+import { BookmarkRibbon } from './ReaderControls'
 
 /** Keep each canvas under ~16 MP — mobile browsers silently fail above that. */
 const MAX_CANVAS_PIXELS = 16_000_000
@@ -31,6 +32,8 @@ interface Props {
   flashHighlightId?: string | null
   hits: PageHit[]
   bookmarked: boolean
+  /** Take this page's bookmark off (the ribbon is clickable). */
+  onUnbookmark?: (page: number) => void
   /** Night page theme: the page is drawn inverted, pictures aren't. */
   night: boolean
   onCurrentHitRect?: (page: number, rect: NormRect) => void
@@ -40,7 +43,7 @@ interface Props {
 type TextLayerInstance = InstanceType<typeof pdfjs.TextLayer>
 
 export const PageView = memo(function PageView({
-  doc, text, index, scale, top, left, width, height, highlights, fresh, flashHighlightId, hits, bookmarked, night, onCurrentHitRect, onLink,
+  doc, text, index, scale, top, left, width, height, highlights, fresh, flashHighlightId, hits, bookmarked, onUnbookmark, night, onCurrentHitRect, onLink,
 }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const pageEl = useRef<HTMLDivElement>(null)
@@ -276,17 +279,7 @@ export const PageView = memo(function PageView({
         </div>
       )}
 
-      <AnimatePresence>
-        {bookmarked && (
-          <motion.div
-            initial={{ y: -40 }}
-            animate={{ y: 0 }}
-            exit={{ y: -40 }}
-            transition={{ type: 'spring', stiffness: 500, damping: 28 }}
-            className="pointer-events-none absolute right-4 top-0 h-9 w-5 bg-link [clip-path:polygon(0_0,100%_0,100%_100%,50%_78%,0_100%)]"
-          />
-        )}
-      </AnimatePresence>
+      <BookmarkRibbon show={bookmarked} onRemove={onUnbookmark ? () => onUnbookmark(index) : undefined} className="right-5" />
     </div>
   )
 })
