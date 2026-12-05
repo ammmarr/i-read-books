@@ -1,4 +1,5 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { lineTimes } from './markStroke'
 import { AnimatePresence, motion } from 'motion/react'
 import { pdfjs, readLinks, type PDFDocumentProxy, type PdfLink } from '../lib/pdf'
 import type { Highlight, NormRect } from '../db/db'
@@ -25,7 +26,8 @@ interface Props {
   width: number
   height: number
   highlights: Highlight[]
-  freshHighlightId?: string | null
+  /** New highlights being drawn, with when each one's stroke starts (ms). */
+  fresh?: ReadonlyMap<string, number> | null
   flashHighlightId?: string | null
   hits: PageHit[]
   bookmarked: boolean
@@ -38,7 +40,7 @@ interface Props {
 type TextLayerInstance = InstanceType<typeof pdfjs.TextLayer>
 
 export const PageView = memo(function PageView({
-  doc, text, index, scale, top, left, width, height, highlights, freshHighlightId, flashHighlightId, hits, bookmarked, night, onCurrentHitRect, onLink,
+  doc, text, index, scale, top, left, width, height, highlights, fresh, flashHighlightId, hits, bookmarked, night, onCurrentHitRect, onLink,
 }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const pageEl = useRef<HTMLDivElement>(null)
@@ -193,22 +195,25 @@ export const PageView = memo(function PageView({
       {!rendered && <div className="skeleton absolute inset-0 opacity-60" />}
 
       <div className="hl-layer">
-        {highlights.map((h) =>
-          h.rects.map((r, i) => (
+        {highlights.map((h) => {
+          const start = fresh?.get(h.id)
+          const times = start === undefined ? null : lineTimes(h.rects, start)
+          return h.rects.map((r, i) => (
             <div
               key={`${h.id}-${i}`}
-              className={`hl-rect ${h.id === freshHighlightId ? 'is-new' : ''}`}
+              className={`hl-rect ${times ? 'is-new' : ''}`}
               style={{
                 left: `${r[0] * 100}%`,
                 top: `${r[1] * 100}%`,
                 width: `${r[2] * 100}%`,
                 height: `${r[3] * 100}%`,
                 background: `var(--hl-${h.color})`,
-                animationDelay: h.id === freshHighlightId ? `${i * 60}ms` : undefined,
+                animationDelay: times ? `${times[i].delay}ms` : undefined,
+                animationDuration: times ? `${times[i].dur}ms` : undefined,
               }}
             />
-          )),
-        )}
+          ))
+        })}
         {hitRects.map((h, k) =>
           h.rects.map((r, i) => (
             <div

@@ -228,8 +228,23 @@ button, [role='button'], a { -webkit-user-select: none; user-select: none; }
   border-radius: 2px;
   transform-origin: left center;
 }
-.hl-rect.is-new { animation: hl-sweep 420ms var(--ease-out-expo) both; }
-@keyframes hl-sweep { from { transform: scaleX(0); opacity: 0.2; } to { transform: scaleX(1); opacity: 1; } }
+/* A new highlight is drawn like a marker: each line swept left to right in
+   turn (delays and lengths come from markStroke.ts), the ink a little fat
+   and dark where the pen goes down, settling as it dries. */
+.hl-rect.is-new {
+  animation-name: hl-mark;
+  animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1);
+  animation-fill-mode: both;
+}
+@keyframes hl-mark {
+  0% { clip-path: inset(0 100% 0 0 round 2px); transform: scaleY(1.18); filter: saturate(1.5); }
+  75% { transform: scaleY(1.04); filter: saturate(1.2); }
+  100% { clip-path: inset(0 0 0 0 round 2px); transform: scaleY(1); filter: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hl-rect.is-new { animation: hl-fade 200ms ease-out both !important; }
+}
+@keyframes hl-fade { from { opacity: 0; } to { opacity: 1; } }
 
 .search-hit {
   position: absolute;

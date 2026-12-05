@@ -66,7 +66,7 @@ export function ReaderIsland({ show, title, sub, onBack, bottom, clock, tools }:
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -8 }}
             transition={{ duration: 0.18 }}
-            className="safe-top pointer-events-none absolute inset-x-0 top-0 z-40 bg-gradient-to-b from-canvas/90 to-transparent pb-6"
+            className="reader-chrome safe-top pointer-events-none absolute inset-x-0 top-0 z-40 bg-gradient-to-b from-canvas/90 to-transparent pb-6"
           >
             <div className="flex h-14 items-center gap-2 px-2 sm:px-3">
               <button onClick={onBack} aria-label="Back to library" title="Back to library" className="pointer-events-auto grid size-9 shrink-0 place-items-center rounded-full text-body hover:bg-hairline-soft hover:text-ink">
@@ -86,7 +86,7 @@ export function ReaderIsland({ show, title, sub, onBack, bottom, clock, tools }:
             animate={{ opacity: 1, x: 0 }}
             exit={{ opacity: 0, x: 12 }}
             transition={spring}
-            className="absolute right-2 top-1/2 z-40 -translate-y-1/2 sm:right-3"
+            className="reader-chrome absolute right-2 top-1/2 z-40 -translate-y-1/2 sm:right-3"
           >
             <div role="toolbar" aria-label="Reading tools" aria-orientation="vertical" className="flex max-h-[70dvh] flex-col gap-0.5 overflow-y-auto rounded-[14px] border border-hairline bg-canvas-elevated/95 p-1 shadow-floating backdrop-blur-md [scrollbar-width:none]">
               {visible.map((t) => (
@@ -103,7 +103,7 @@ export function ReaderIsland({ show, title, sub, onBack, bottom, clock, tools }:
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 10 }}
             transition={spring}
-            className="safe-bottom absolute inset-x-0 bottom-0 z-40 bg-gradient-to-t from-canvas/95 via-canvas/80 to-transparent pt-6"
+            className="reader-chrome safe-bottom absolute inset-x-0 bottom-0 z-40 bg-gradient-to-t from-canvas/95 via-canvas/80 to-transparent pt-6"
           >
             <div className="mx-auto flex h-12 max-w-[1100px] items-center gap-3 px-3 sm:px-5">{bottom}</div>
           </motion.div>

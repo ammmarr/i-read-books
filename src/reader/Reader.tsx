@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { strokePlan } from './markStroke'
 import { useLocation, useNavigate, useParams } from 'react-router'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { AnimatePresence, motion } from 'motion/react'
@@ -1172,7 +1173,8 @@ function ReaderView({ book, doc, openAt, onReflow }: { book: Book; doc: PDFDocum
   const highlightsRef = useRef(highlights)
   highlightsRef.current = highlights
   const pointerDown = useRef(false)
-  const [freshId, setFreshId] = useState<string | null>(null)
+  // New highlights being drawn, with when each one's stroke starts (ms).
+  const [fresh, setFresh] = useState<ReadonlyMap<string, number> | null>(null)
   const [flashId, setFlashId] = useState<string | null>(null)
   // Opened at a note: make it easy to spot.
   useEffect(() => {
@@ -1339,8 +1341,9 @@ function ReaderView({ book, doc, openAt, onReflow }: { book: Book; doc: PDFDocum
       const box = selectionBox()
       window.getSelection()?.removeAllRanges()
       setSelAnchor(null)
-      setFreshId(made[0].id)
-      setTimeout(() => setFreshId(null), 900)
+      const plan = strokePlan(made)
+      setFresh(plan.starts)
+      setTimeout(() => setFresh((f) => (f === plan.starts ? null : f)), plan.total + 400)
       vibrate(12)
       try {
         localStorage.setItem('irb-last-color', color)
@@ -1757,7 +1760,7 @@ function ReaderView({ book, doc, openAt, onReflow }: { book: Book; doc: PDFDocum
         width={layout.widths[i]}
         height={layout.heights[i]}
         highlights={hlByPage.get(i) ?? NO_HIGHLIGHTS}
-        freshHighlightId={freshId}
+        fresh={fresh}
         flashHighlightId={flashId}
         hits={hitsByPage.get(i) ?? NO_PAGE_HITS}
         bookmarked={bmPages.has(i)}
@@ -1782,7 +1785,7 @@ function ReaderView({ book, doc, openAt, onReflow }: { book: Book; doc: PDFDocum
         className="reader-scroll absolute inset-0 overflow-auto"
         tabIndex={-1}
       >
-        <div ref={content} style={{ height: layout.total, width: layout.contentW, position: 'relative', willChange: 'transform' }}>
+        <div ref={content} className="pdf-content" style={{ height: layout.total, width: layout.contentW, position: 'relative', willChange: 'transform' }}>
           {pages}
         </div>
       </div>

@@ -478,3 +478,23 @@
     }
   }
 }
+
+/* While a selection is dragged: only text can take its end. The page picture,
+   the highlight marks, the links and the gaps between pages can't, and the
+   reader's bars let the pointer through, so the drag can carry on past them
+   onto the next page (and the page scrolls after it). */
+.irb-dragsel {
+  .pdf-page > :not(.textLayer),
+  .pdf-page,
+  .pdf-content {
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  .reader-chrome {
+    pointer-events: none !important;
+    user-select: none;
+  }
+  .reader-chrome * {
+    pointer-events: none !important;
+  }
+}
