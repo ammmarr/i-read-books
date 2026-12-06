@@ -8,14 +8,16 @@ import { PageContainer, PageHeader } from '../components/AppShell'
 import { Button } from '../components/ui/Button'
 import { Segmented } from '../components/ui/Segmented'
 import { TodayGauge } from './LibraryShelf'
-import { Card, CommitGraph, Hero, HighlightsSection, InsightsCard, TimeChart, YearAndBooks, type Insight, type Said } from './InsightsParts'
+import { Card, CommitGraph, Hero, HighlightsSection, TimeChart, YearAndBooks, type Said } from './InsightsParts'
+import { CategoriesCard, CategoryChips, WEB, categoryRows } from './CategoryParts'
+import { useCategories, type Category } from '../lib/categories'
 import { marksOf } from '../lib/marks'
 import { dailyGoal, useSettings } from '../lib/settings'
 import { useAllReading } from '../lib/web'
 import { readShares } from '../lib/share'
 import { spoken } from '../lib/welcome'
 import { formatDuration, pluralize } from '../lib/format'
-import { RANGES, addDays, buckets, dailyTotals, dayKey, finishGuesses, finishedBooks, onTrackFor, previousWindow, rangeStart, startOfDay, streaks, summarize, type RangeKey } from '../lib/stats'
+import { RANGES, addDays, buckets, dailyTotals, dayKey, finishGuesses, previousWindow, rangeStart, startOfDay, streaks, summarize, type RangeKey } from '../lib/stats'
 
 /** All your reading — books and the web — as one: a sentence, the time, insights, a year of days, highlights & quotes, and your books. */
 export default function Stats() {
@@ -24,6 +26,18 @@ export default function Stats() {
   const [range, setRange] = useState<RangeKey>(() => {
     try { return (localStorage.getItem('irb-range') as RangeKey) || '30d' } catch { return '30d' }
   })
+  const cats = useCategories(books)
+  // One category at a time, or all (remembered on this device).
+  const [cat, setCatState] = useState<string | null>(() => {
+    try { return localStorage.getItem('irb-insights-cat') || null } catch { return null }
+  })
+  const setCat = (c: string | null) => {
+    setCatState(c)
+    try {
+      if (c) localStorage.setItem('irb-insights-cat', c)
+      else localStorage.removeItem('irb-insights-cat')
+    } catch { /* ignore */ }
+  }
   const pick = (r: RangeKey) => {
     setRange(r)
     try { localStorage.setItem('irb-range', r) } catch { /* ignore */ }
@@ -50,20 +64,36 @@ export default function Stats() {
       {empty ? (
         <NoData hasBooks={books.length > 0} />
       ) : (
-        <Dashboard key={range} range={range} sessions={data.all} bookSessions={data.books} reads={data.reads} books={books} />
+        <Dashboard key={range} range={range} data={data} allBooks={books} cat={cat} onCat={setCat} of={cats.of} list={cats.list} />
       )}
     </PageContainer>
   )
 }
 
-const DAY = 86_400_000
 
-function Dashboard({ range, sessions, bookSessions, reads, books }: {
-  range: RangeKey; sessions: Session[]; bookSessions: Session[]; reads: WebRead[]; books: Book[]
+function Dashboard({ range, data, allBooks, cat: picked, onCat, of, list }: {
+  range: RangeKey
+  data: { all: Session[]; books: Session[]; web: Session[]; reads: WebRead[] }
+  allBooks: Book[]
+  cat: string | null
+  onCat: (c: string | null) => void
+  of: Map<string, string>
+  list: Category[]
 }) {
   const navigate = useNavigate()
+  // A category that no longer has books (or articles) counts as "all".
+  const cat = picked && (picked === WEB ? data.web.length > 0 : list.some((c) => c.name === picked)) ? picked : null
+  // Everything below is about the category you picked (or all of it).
+  const { sessions, bookSessions, books } = useMemo(() => {
+    if (!cat) return { sessions: data.all, bookSessions: data.books, books: allBooks }
+    if (cat === WEB) return { sessions: data.web, bookSessions: [] as Session[], books: [] as Book[] }
+    const bs = data.books.filter((s) => of.get(s.bookId) === cat)
+    return { sessions: bs, bookSessions: bs, books: allBooks.filter((b) => of.get(b.id) === cat) }
+  }, [cat, data, allBooks, of])
+  const catName = cat === WEB ? 'articles' : cat
   const goalMinutes = dailyGoal(useSettings())
-  const goal = goalMinutes * 60
+  // Your goal is for all your reading: a category's time isn't held to it.
+  const goal = cat ? 0 : goalMinutes * 60
   const now = Date.now()
   const start = rangeStart(range, sessions, now)
   const end = addDays(startOfDay(now), 1)
@@ -73,8 +103,11 @@ function Dashboard({ range, sessions, bookSessions, reads, books }: {
   const daily = useMemo(() => dailyTotals(sessions), [sessions])
   const st = useMemo(() => streaks(daily), [daily])
   const { grain, buckets: bs } = useMemo(() => buckets(range, sessions, now, start), [range, sessions, start]) // eslint-disable-line react-hooks/exhaustive-deps
-  const highlights = useLiveQuery(() => db.highlights.toArray(), [])
-  const web = useLiveQuery(() => db.webAnnotations.toArray(), [])
+  const rows = useMemo(() => categoryRows(list, of, allBooks, data.books, data.web, start, end), [list, of, allBooks, data, start, end])
+  const allHighlights = useLiveQuery(() => db.highlights.toArray(), [])
+  const highlights = useMemo(() => (cat ? allHighlights?.filter((h) => of.get(h.bookId) === cat) : allHighlights), [allHighlights, cat, of])
+  const webAll = useLiveQuery(() => db.webAnnotations.toArray(), [])
+  const web = cat && cat !== WEB ? undefined : webAll
   const marks = useMemo(() => marksOf(highlights ?? [], web ?? [], books), [highlights, web, books])
   // Each day's books, pages and highlights, for the year of days.
   const dayInfo = useMemo(() => {
@@ -119,10 +152,10 @@ function Dashboard({ range, sessions, bookSessions, reads, books }: {
   // ── The sentence ──
   const said: Said = []
   if (sum.seconds >= 60) {
-    said.push('You read ', { b: spoken(sum.seconds) }, ` ${inThe}`)
+    said.push('You read ', { b: spoken(sum.seconds) }, catName ? ' of ' : '', catName ? { b: catName } : '', ` ${inThe}`)
     if (prev && prev.seconds > 0 && sum.seconds - prev.seconds >= 600) said.push(', ', { b: `${spoken(sum.seconds - prev.seconds)} more` }, ` than ${before}`)
     said.push('.')
-  } else said.push(`Nothing read ${inThe} yet.`)
+  } else said.push(catName ? `No ${catName} read ${inThe} yet.` : `Nothing read ${inThe} yet.`)
   const next = finishGuesses(books, bookSessions).find((g) => g.date != null && (g.days ?? 0) <= 60)
   if (next?.date != null) {
     const d = new Date(next.date)
@@ -132,69 +165,25 @@ function Dashboard({ range, sessions, bookSessions, reads, books }: {
   const better = (a: number, b: number | undefined) =>
     b && a > b * 1.005 ? <span className="text-body-sm font-normal text-success">↑ {Math.round(((a - b) / b) * 100)}%</span> : null
 
-  // ── Insights, worked out from your own numbers ──
-  const insights = useMemo(() => {
-    const out: Insight[] = []
-    const days = Math.round((end - start) / DAY)
-    if (days >= 14) {
-      let we = 0, wd = 0, nwe = 0, nwd = 0
-      for (let d = start; d < end; d = addDays(d, 1)) {
-        const s = daily.get(dayKey(d))?.seconds ?? 0
-        if ([0, 6].includes(new Date(d).getDay())) { we += s; nwe++ } else { wd += s; nwd++ }
-      }
-      const a = we / Math.max(1, nwe), b = wd / Math.max(1, nwd)
-      if (a > 0 && b > 0 && a / b >= 1.1) out.push({ a: 'You read ', b: `${Math.round((a / b - 1) * 100)}% more`, c: ' on weekends than on weekdays.' })
-      else if (a > 0 && b > 0 && b / a >= 1.1) out.push({ a: 'You read ', b: `${Math.round((b / a - 1) * 100)}% more`, c: ' on weekdays than at the weekend.' })
-    }
-    // Where you highlight most, for the pages you read there.
-    const pages = new Map<string, Set<number>>()
-    for (const s of bookSessions) if (s.start >= start && s.start < end) {
-      const set = pages.get(s.bookId) ?? new Set<number>()
-      s.pages.forEach((p) => set.add(p))
-      pages.set(s.bookId, set)
-    }
-    let dense: { title: string; every: number } | null = null
-    for (const b of books) {
-      const n = marks.filter((m) => m.from === b.id && m.at >= start && m.at < end).length
-      const p = pages.get(b.id)?.size ?? 0
-      if (n >= 5 && p >= 10 && (!dense || p / n < dense.every)) dense = { title: b.title, every: p / n }
-    }
-    if (dense) out.push({ a: 'You highlight most in ', b: dense.title, c: `: one highlight every ${pluralize(Math.max(1, Math.round(dense.every)), 'page')}.` })
-    let best = { d: 0, s: 0 }
-    for (let d = start; d < end; d = addDays(d, 1)) {
-      const s = daily.get(dayKey(d))?.seconds ?? 0
-      if (s > best.s) best = { d, s }
-    }
-    if (best.s >= 30 * 60) out.push({ a: 'Your best day was ', b: new Date(best.d).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' }), c: `: ${spoken(best.s)}.` })
-    if (st.current >= 3) out.push({ a: '', b: `${st.current} days in a row`, c: st.longest > st.current ? ` now; your best is ${st.longest}.` : ' now, your longest yet.' })
-    const done = books.filter((b) => b.status === 'finished' && b.finishedAt && b.finishedAt >= start && b.finishedAt < end)
-    if (done.length) out.push({ a: 'You finished ', b: pluralize(done.length, 'book'), c: ` ${inThe}${done.length === 1 ? `: ${done[0].title}` : ''}.` })
-    const year = finishedBooks(books, new Date().getFullYear()).length
-    const track = onTrackFor(year)
-    if (track && track > year) out.push({ a: 'At this pace you’ll finish ', b: pluralize(track, 'book'), c: ' this year.' })
-    const sh = shares.filter((s) => s.at >= start && s.at < end && s.title)
-    if (sh.length >= 3) {
-      const by = new Map<string, number>()
-      for (const s of sh) by.set(s.title!, (by.get(s.title!) ?? 0) + 1)
-      const [title, k] = [...by.entries()].sort((a, b) => b[1] - a[1])[0]
-      out.push({ a: 'The quotes you share come mostly from ', b: title, c: `: ${k} of ${sh.length}.` })
-    }
-    return out
-  }, [start, end, daily, bookSessions, books, marks, st, inThe, shares])
-
   return (
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.3 }}>
+      <CategoryChips rows={rows} value={cat} onChange={onCat} />
       <Hero
         said={said}
         stats={[
           { label: 'Daily average', value: formatDuration(sum.avgSecondsPerDay, { short: true }), extra: better(sum.avgSecondsPerDay, prev?.avgSecondsPerDay) },
-          { label: 'Goal reached', value: goal ? `${goalDays} of ${pluralize(sum.days, 'day')}` : 'No goal set' },
+          cat
+            ? cat === WEB
+              ? { label: 'Days read', value: `${[...daily.entries()].filter(([k]) => { const t = new Date(`${k}T00:00:00`).getTime(); return t >= start && t < end }).length} of ${sum.days}` }
+              : { label: 'Books', value: `${books.length}`, extra: <span className="text-body-sm font-normal text-mute">{books.filter((b) => b.status === 'finished').length} finished</span> }
+            : { label: 'Goal reached', value: goal ? `${goalDays} of ${pluralize(sum.days, 'day')}` : 'No goal set' },
           { label: 'Streak', value: pluralize(st.current, 'day'), extra: st.longest > st.current ? <span className="text-body-sm font-normal text-mute">best {st.longest}</span> : null },
           { label: 'Pages read', value: sum.pages.toLocaleString(), extra: better(sum.pages, prev?.pages) },
         ]}
         aside={
           <>
-            <TodayGauge sessions={bookSessions} reads={reads} />
+            {/* today against your goal: all your reading, whatever category is showing */}
+            <TodayGauge sessions={data.books} reads={data.reads} />
             {current && (
               <Button className="mt-1 w-[210px] max-w-full justify-center" onClick={() => navigate(`/read/${current.id}`)}>
                 <span className="truncate">Continue {current.title}</span> <ArrowRight className="size-4 shrink-0" />
@@ -213,7 +202,7 @@ function Dashboard({ range, sessions, bookSessions, reads, books }: {
           change={prev && prev.seconds > 0 ? (sum.seconds - prev.seconds) / prev.seconds : null}
           before={before}
         />
-        <InsightsCard items={insights} />
+        <CategoriesCard rows={rows} value={cat} onPick={onCat} rangeLabel={r.long} />
       </div>
       <CommitGraph daily={daily} goal={goal} streak={st} info={dayInfo} />
       <HighlightsSection marks={marks} books={books} shares={shares} start={start} end={end} prev={prevW} buckets={bs} rangeLabel={r.long} before={before} />

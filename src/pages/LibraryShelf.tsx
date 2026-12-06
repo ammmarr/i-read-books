@@ -1,8 +1,8 @@
-import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { motion } from 'motion/react'
-import { ArrowRight, ChevronsRight, Flame, NotebookPen } from 'lucide-react'
+import { AnimatePresence, motion } from 'motion/react'
+import { ArrowRight, ChevronDown, ChevronsRight, Flame, NotebookPen, Plus, Undo2, X as XIcon } from 'lucide-react'
 import { db, type Book, type BookStatus, type Session, type WebRead } from '../db/db'
 import { bookProgress, reorderQueue } from '../db/books'
 import { readCount, unreadAhead } from '../lib/pages'
@@ -11,6 +11,8 @@ import { BookCover } from '../components/BookCover'
 import { hash, paperFor } from '../lib/covers'
 import { Button } from '../components/ui/Button'
 import { Sheet } from '../components/ui/Sheet'
+import { Menu } from '../components/ui/Menu'
+import { OTHER, guessCategory, hueOf, setBookCategory, useCategories } from '../lib/categories'
 import { dailyGoal, useSettings } from '../lib/settings'
 import { webSessions, webToday } from '../lib/web'
 import { addDays, bookStats, dailyTotals, dayKey, daysTaken, finishGuess, startOfDay, streaks, summarize, todaySeconds } from '../lib/stats'
@@ -20,7 +22,8 @@ import { useIsMobile } from '../lib/hooks'
 /**
  * The Library's top (the book you're reading, today against your goal) and its
  * shelf: every book as a spine — thicker for more pages, in its cover's colour —
- * on shelves that fill the width. Click a spine and it comes out, with its details.
+ * on shelves that fill the width. Click a spine and it comes out: its details
+ * open in a drawer under that shelf.
  */
 
 const shortDate = (ts: number) => new Date(ts).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })
@@ -184,7 +187,7 @@ export function TodayCard({ sessions, reads }: { sessions: Session[]; reads: Web
 
 // ── The shelf ───────────────────────────────────────────────────────────
 
-export type Arrange = 'shelf' | 'colour'
+export type Arrange = 'shelf' | 'colour' | 'category'
 export type ShelfFilter = 'all' | BookStatus
 
 function rgbOf(hex: string): [number, number, number] | null {
@@ -228,6 +231,8 @@ interface Spine {
 type Slot = { kind: 'book'; spine: Spine } | { kind: 'gap' }
 interface Row {
   label?: string
+  /** A category's colour, beside its label. */
+  hue?: string
   note?: string
   slots: Slot[]
 }
@@ -241,11 +246,11 @@ function spineOf(b: Book): Spine {
 }
 
 /** Fill shelves left to right; a group starts its own shelf with its label. */
-function fill(groups: { label: string; note: string; slots: Slot[] }[], width: number): Row[] {
+function fill(groups: { label: string; note: string; hue?: string; slots: Slot[] }[], width: number): Row[] {
   const rows: Row[] = []
   const room = Math.max(120, width - 24)
   for (const g of groups) {
-    let row: Row = { label: g.label, note: g.note, slots: [] }
+    let row: Row = { label: g.label, note: g.note, hue: g.hue, slots: [] }
     let used = 0
     for (const s of g.slots) {
       const w = s.kind === 'gap' ? GROUP_GAP : s.spine.w + SLOT_GAP
@@ -270,12 +275,13 @@ export function Shelf({ books, sessions, filter, query, arrange, selected, onSel
   query: string
   arrange: Arrange
   selected: string | null
-  onSelect: (id: string) => void
+  onSelect: (id: string | null) => void
 }) {
   const mobile = useIsMobile()
   const ref = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(0)
   const [sheet, setSheet] = useState(false)
+  const cats = useCategories(books)
   useLayoutEffect(() => {
     const el = ref.current
     if (!el) return
@@ -292,13 +298,27 @@ export function Shelf({ books, sessions, filter, query, arrange, selected, onSel
     if (arrange === 'colour') {
       return fill([{ label: 'By colour', note: 'every book, by its spine', slots: [...spines].sort((a, b) => a.hue - b.hue).map((spine) => ({ kind: 'book' as const, spine })) }], width)
     }
+    const slots = (xs: Spine[]): Slot[] => xs.map((spine) => ({ kind: 'book', spine }))
+    if (arrange === 'category') {
+      // One shelf per category: what you're reading first, then up next, then finished.
+      const rank: Record<BookStatus, number> = { reading: 0, queued: 1, finished: 2, none: 3 }
+      return fill(
+        cats.list.map((c) => {
+          const xs = spines
+            .filter((x) => cats.of.get(x.book.id) === c.name)
+            .sort((a, b) => rank[a.book.status] - rank[b.book.status] || (b.book.lastOpenedAt ?? 0) - (a.book.lastOpenedAt ?? 0) || a.book.queueOrder - b.book.queueOrder)
+          const done = xs.filter((x) => x.book.status === 'finished').length
+          return { label: c.name, hue: c.hue, note: [pluralize(xs.length, 'book'), done && `${done} finished`].filter(Boolean).join(' · '), slots: slots(xs) }
+        }),
+        width,
+      )
+    }
     const reading = by('reading').sort((a, b) => (b.book.lastOpenedAt ?? 0) - (a.book.lastOpenedAt ?? 0))
     const queued = by('queued').sort((a, b) => a.book.queueOrder - b.book.queueOrder)
     const finished = by('finished').sort((a, b) => (b.book.finishedAt ?? 0) - (a.book.finishedAt ?? 0))
     const rest = by('none').sort((a, b) => b.book.addedAt - a.book.addedAt)
     const year = new Date().getFullYear()
     const thisYear = finished.filter((x) => x.book.finishedAt && new Date(x.book.finishedAt).getFullYear() === year).length
-    const slots = (xs: Spine[]): Slot[] => xs.map((spine) => ({ kind: 'book', spine }))
     const groups = []
     if (reading.length || queued.length) {
       groups.push({
@@ -310,66 +330,89 @@ export function Shelf({ books, sessions, filter, query, arrange, selected, onSel
     if (finished.length) groups.push({ label: 'Finished', note: `${pluralize(finished.length, 'book')}${thisYear ? ` · ${thisYear} this year` : ''}`, slots: slots(finished) })
     if (rest.length) groups.push({ label: 'Also on your shelf', note: pluralize(rest.length, 'book'), slots: slots(rest) })
     return fill(groups, width)
-  }, [spines, arrange, width])
+  }, [spines, arrange, width, cats])
 
   const q = query.trim().toLowerCase()
   const dim = (b: Book) => (filter !== 'all' && b.status !== filter) || (!!q && !b.title.toLowerCase().includes(q) && !b.author.toLowerCase().includes(q))
   const queuePlace = (b: Book) => books.filter((x) => x.status === 'queued').sort((x, y) => x.queueOrder - y.queueOrder).findIndex((x) => x.id === b.id) + 1
   const pick = (id: string) => {
+    // Click the book that's out again and it goes back.
+    if (id === selected && !mobile) return onSelect(null)
     onSelect(id)
     if (mobile) setSheet(true)
   }
   const current = books.find((b) => b.id === selected) ?? null
   const none = q && books.every(dim)
+  // The drawer opens under the shelf the book came from.
+  const openRow = current ? rows.findIndex((r) => r.slots.some((s) => s.kind === 'book' && s.spine.book.id === current.id)) : -1
+
+  useEffect(() => {
+    if (!current || mobile) return
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onSelect(null)
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [current, mobile, onSelect])
 
   return (
-    <div className="mt-2 grid gap-5 lg:grid-cols-[minmax(0,1fr)_290px]">
-      <div ref={ref} className="min-w-0">
-        {rows.map((row, ri) => (
-          <div key={ri}>
-            {row.label ? (
-              <div className="mx-0.5 mb-2 mt-5 flex items-baseline justify-between gap-3 text-body-sm">
-                <span className="text-ink">{row.label}</span>
-                <span className="truncate text-faint">{row.note}</span>
-              </div>
-            ) : (
-              <div className="h-6" />
-            )}
-            {/* room above the tallest spine for it to lift out without touching the label */}
-            <div className="flex min-h-[226px] items-end gap-[3px] rounded-b-[3px] border-b-[7px] border-hairline px-3 shadow-[0_12px_20px_-14px_rgba(0,0,0,0.55)]">
-              {row.slots.map((slot, si) =>
-                slot.kind === 'gap' ? (
-                  <div key={`g${si}`} className="shrink-0" style={{ width: GROUP_GAP }} />
-                ) : (
-                  <SpineButton
-                    key={slot.spine.book.id}
-                    order={si}
-                    spine={slot.spine}
-                    selected={slot.spine.book.id === selected}
-                    dim={dim(slot.spine.book)}
-                    queue={arrange === 'shelf' && slot.spine.book.status === 'queued' ? queuePlace(slot.spine.book) : 0}
-                    onPick={pick}
-                  />
-                ),
-              )}
+    <div ref={ref} className="mt-2 min-w-0">
+      {rows.map((row, ri) => (
+        <div key={ri}>
+          {row.label ? (
+            <div className="mx-0.5 mb-2 mt-5 flex items-baseline justify-between gap-3 text-body-sm">
+              <span className="inline-flex items-center gap-2 text-ink">
+                {row.hue && <span className="size-2 rounded-full" style={{ background: row.hue }} />}
+                {row.label}
+              </span>
+              <span className="truncate text-faint">{row.note}</span>
             </div>
+          ) : (
+            <div className="h-6" />
+          )}
+          {/* room above the tallest spine for it to lift out without touching the label */}
+          <div className="flex min-h-[226px] items-end gap-[3px] rounded-b-[3px] border-b-[7px] border-hairline px-3 shadow-[0_12px_20px_-14px_rgba(0,0,0,0.55)]">
+            {row.slots.map((slot, si) =>
+              slot.kind === 'gap' ? (
+                <div key={`g${si}`} className="shrink-0" style={{ width: GROUP_GAP }} />
+              ) : (
+                <SpineButton
+                  key={slot.spine.book.id}
+                  order={si}
+                  spine={slot.spine}
+                  selected={slot.spine.book.id === selected}
+                  dim={dim(slot.spine.book)}
+                  queue={arrange === 'shelf' && slot.spine.book.status === 'queued' ? queuePlace(slot.spine.book) : 0}
+                  onPick={pick}
+                />
+              ),
+            )}
           </div>
-        ))}
-        <p className="mt-4 flex flex-wrap gap-x-5 gap-y-1 text-body-sm text-mute">
-          {none ? <span className="text-ink">No books match “{query.trim()}”.</span> : <span>Point at a book; click to take it out.</span>}
-          <span>Thicker means more pages.</span>
-        </p>
-      </div>
-      {current &&
-        (mobile ? (
-          <Sheet open={sheet} onClose={() => setSheet(false)}>
-            <SpineDetail book={current} books={books} sessions={sessions} />
-          </Sheet>
-        ) : (
-          <div className="self-start rounded-md border border-hairline bg-canvas-elevated p-5 lg:sticky lg:top-6 lg:mt-12">
-            <SpineDetail book={current} books={books} sessions={sessions} />
-          </div>
-        ))}
+          {!mobile && (
+            <AnimatePresence initial={false}>
+              {ri === openRow && current && (
+                <motion.div
+                  key="drawer"
+                  initial={{ height: 0, opacity: 0 }}
+                  animate={{ height: 'auto', opacity: 1 }}
+                  exit={{ height: 0, opacity: 0 }}
+                  transition={{ type: 'spring', stiffness: 380, damping: 36 }}
+                  className="overflow-hidden"
+                >
+                  <BookDrawer key={current.id} book={current} books={books} sessions={sessions} cats={cats} onClose={() => onSelect(null)} />
+                </motion.div>
+              )}
+            </AnimatePresence>
+          )}
+        </div>
+      ))}
+      <p className="mt-4 flex flex-wrap gap-x-5 gap-y-1 text-body-sm text-mute">
+        {none ? <span className="text-ink">No books match “{query.trim()}”.</span> : <span>Click a book to take it out.</span>}
+        <span>Thicker means more pages.</span>
+      </p>
+      {current && mobile && (
+        <Sheet open={sheet} onClose={() => setSheet(false)}>
+          <SpineDetail book={current} books={books} sessions={sessions} cats={cats} />
+        </Sheet>
+      )}
     </div>
   )
 }
@@ -394,6 +437,7 @@ function SpineButton({ spine, selected, dim, queue, onPick, order = 0 }: { spine
       onClick={() => onPick(b.id)}
       aria-label={`${b.title}${b.author ? `, ${b.author}` : ''}${b.status === 'reading' ? `, ${Math.round(progress * 100)}% read` : b.status === 'queued' ? `, up next ${queue || ''}` : b.status === 'finished' ? ', finished' : ''}`}
       aria-pressed={selected}
+      aria-expanded={selected}
       title={`${b.title}${b.author ? ` — ${b.author}` : ''}`}
       className={`ir-spine relative shrink-0 rounded-t-[2px] rounded-b-[1px] outline-none transition-[transform,opacity,box-shadow] duration-200 ease-[cubic-bezier(.2,0,0,1)] focus-visible:-translate-y-2 ${selected ? '-translate-y-4' : 'hover:-translate-y-2'}`}
       style={style}
@@ -411,17 +455,10 @@ function SpineButton({ spine, selected, dim, queue, onPick, order = 0 }: { spine
   )
 }
 
-function Row({ k, v }: { k: string; v: string }) {
-  return (
-    <div className="flex justify-between gap-3 border-b border-hairline-soft py-[7px] text-body-md">
-      <span className="text-mute">{k}</span>
-      <span className="truncate text-ink">{v}</span>
-    </div>
-  )
-}
+type Cats = ReturnType<typeof useCategories>
 
-/** The book you took out: where you are in it, and the right next step. */
-function SpineDetail({ book, books, sessions }: { book: Book; books: Book[]; sessions: Session[] }) {
+/** What the book you took out shows: where you are, the next step, its category. */
+function useBookFacts(book: Book, books: Book[], sessions: Session[]) {
   const navigate = useNavigate()
   const highlights = useLiveQuery(() => db.highlights.where('bookId').equals(book.id).count(), [book.id]) ?? 0
   const progress = bookProgress(book)
@@ -435,26 +472,166 @@ function SpineDetail({ book, books, sessions }: { book: Book; books: Book[]; ses
   const started = book.status !== 'finished' && progress > 0
   const status = noFile ? 'No PDF yet' : book.status === 'reading' ? 'Reading' : book.status === 'queued' ? `Up next · ${place}` : book.status === 'finished' ? 'Finished' : started ? 'Started' : 'On your shelf'
 
-  const rows: [string, string][] = []
-  if (noFile) rows.push(['On your list since', new Date(book.addedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })])
+  const facts: [string, string][] = []
+  if (noFile) facts.push(['On your list since', new Date(book.addedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })])
   else if (book.status === 'finished') {
-    if (book.finishedAt) rows.push(['Finished', new Date(book.finishedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })])
+    if (book.finishedAt) facts.push(['Finished', new Date(book.finishedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })])
     const took = daysTaken(book, sessions)
-    if (took) rows.push(['Took', pluralize(took, 'day')])
-    rows.push(['Pages', String(book.pageCount)], ['Highlights', String(highlights)])
+    if (took) facts.push(['Took', pluralize(took, 'day')])
+    facts.push(['Pages', String(book.pageCount)])
+    if (spent) facts.push(['Time spent', formatDuration(spent, { short: true })])
+    facts.push(['Highlights', String(highlights)])
   } else if (book.status === 'queued' && !started) {
-    rows.push(['Place in the queue', String(place)], ['Pages', String(book.pageCount)])
-    if (stats.remainingSeconds) rows.push(['About', `${formatDurationLong(stats.remainingSeconds)} at your pace`])
+    facts.push(['Place in the queue', String(place)], ['Pages', String(book.pageCount)])
+    if (stats.remainingSeconds) facts.push(['About', `${formatDurationLong(stats.remainingSeconds)} at your pace`])
   } else {
-    rows.push(['Pages', `${readCount(book)} of ${book.pageCount}`])
-    if (guess.secondsPerDay >= 60) rows.push(['Pace', `${Math.round(guess.secondsPerDay / 60)} min a day`])
-    rows.push(['Ends', guess.date == null ? '—' : guess.days === 0 ? 'Today' : shortDate(guess.date)])
-    if (spent) rows.push(['Time spent', formatDuration(spent, { short: true })])
-    rows.push(['Highlights', String(highlights)])
+    facts.push(['Pages', `${readCount(book)} of ${book.pageCount}`])
+    if (guess.secondsPerDay >= 60) facts.push(['Pace', `${Math.round(guess.secondsPerDay / 60)} min a day`])
+    facts.push(['Ends', guess.date == null ? '—' : guess.days === 0 ? 'Today' : shortDate(guess.date)])
+    if (spent) facts.push(['Time spent', formatDuration(spent, { short: true })])
+    facts.push(['Highlights', String(highlights)])
   }
 
   const open = () => navigate(noFile ? `/book/${book.id}` : `/read/${book.id}`)
   const cta = noFile ? 'Add the PDF' : book.status === 'finished' ? 'Open again' : started ? `Continue · p. ${book.currentPage + 1}` : 'Start reading'
+  const second =
+    book.status === 'queued' && place > 1
+      ? { label: 'Move to the front', icon: null, run: () => void reorderQueue([book.id, ...queued.filter((x) => x.id !== book.id).map((x) => x.id)]) }
+      : !noFile
+        ? { label: highlights ? `Notes & highlights · ${highlights}` : 'Details', icon: <NotebookPen className="size-4" />, run: () => navigate(`/book/${book.id}`) }
+        : null
+  return { status, facts, progress, started, open, cta, second }
+}
+
+/** Which category a book is in, and a way to move it. */
+function CategoryPicker({ book, cats }: { book: Book; cats: Cats }) {
+  const current = cats.of.get(book.id) ?? OTHER
+  const guessed = guessCategory(book)
+  const mine = !!cats.picked[book.id]
+  const [naming, setNaming] = useState(false)
+  const [name, setName] = useState('')
+  if (naming) {
+    const done = () => {
+      if (name.trim()) setBookCategory(book.id, name)
+      setNaming(false)
+      setName('')
+    }
+    return (
+      <form
+        onSubmit={(e) => {
+          e.preventDefault()
+          done()
+        }}
+        className="flex items-center gap-1.5"
+      >
+        <input
+          autoFocus
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          onKeyDown={(e) => e.key === 'Escape' && (e.stopPropagation(), setNaming(false))}
+          onBlur={done}
+          maxLength={40}
+          placeholder="New category"
+          aria-label="New category name"
+          className="h-8 w-44 rounded-full border border-hairline bg-transparent px-3 text-body-sm text-ink outline-none placeholder:text-faint focus:border-ink"
+        />
+      </form>
+    )
+  }
+  return (
+    <Menu
+      label="Category"
+      align="start"
+      items={[
+        ...cats.choices.map((c) => ({
+          label: (
+            <span className="inline-flex items-center gap-2">
+              <span className="size-2 rounded-full" style={{ background: hueOf(c) }} />
+              {c}
+            </span>
+          ),
+          checked: c === current,
+          onSelect: () => setBookCategory(book.id, c === guessed ? null : c),
+        })),
+        { separator: true, label: '' },
+        { label: 'New category…', icon: <Plus className="size-4" />, onSelect: () => setNaming(true) },
+        ...(mine && current !== guessed ? [{ label: `Back to the guess: ${guessed}`, icon: <Undo2 className="size-4" />, onSelect: () => setBookCategory(book.id, null) }] : []),
+      ]}
+      trigger={(p) => (
+        <button
+          {...p}
+          type="button"
+          title="Change the category"
+          className="inline-flex h-8 max-w-full items-center gap-2 rounded-full border border-hairline px-3 text-body-sm text-body transition-colors hover:bg-hairline-soft hover:text-ink"
+        >
+          <span className="size-2 shrink-0 rounded-full" style={{ background: hueOf(current) }} />
+          <span className="truncate">{current}</span>
+          <ChevronDown className="size-3.5 shrink-0 text-mute" />
+        </button>
+      )}
+    />
+  )
+}
+
+/**
+ * The book you took out, opened under its shelf: the cover and where you are on
+ * the left, the numbers across the middle, the next step on the right.
+ */
+function BookDrawer({ book, books, sessions, cats, onClose }: { book: Book; books: Book[]; sessions: Session[]; cats: Cats; onClose: () => void }) {
+  const f = useBookFacts(book, books, sessions)
+  return (
+    <div className="relative mx-1 mt-3 mb-1 rounded-md border border-hairline bg-canvas-elevated p-4 sm:p-5">
+      <button type="button" onClick={onClose} aria-label="Put the book back" title="Put it back (Esc)" className="absolute right-2.5 top-2.5 grid size-8 place-items-center rounded-full text-mute hover:bg-hairline-soft hover:text-ink">
+        <XIcon className="size-4" />
+      </button>
+      <div className="grid items-center gap-x-6 gap-y-4 md:grid-cols-[minmax(0,1.1fr)_minmax(0,1.6fr)_auto]">
+        <div className="flex min-w-0 items-center gap-4">
+          <motion.div initial={{ y: 10, rotate: -3, opacity: 0 }} animate={{ y: 0, rotate: 0, opacity: 1 }} transition={{ type: 'spring', stiffness: 300, damping: 22 }} className="w-[62px] shrink-0 rounded-[3px] shadow-cover">
+            <BookCover book={book} rounded="rounded-[3px]" />
+          </motion.div>
+          <div className="min-w-0">
+            <div className="text-mono-eyebrow text-mute">{f.status}</div>
+            <div className="mt-1 line-clamp-2 text-[17px] font-semibold leading-tight tracking-[-0.3px] text-ink">{book.title}</div>
+            {book.author && <div className="mt-0.5 truncate text-body-sm text-mute">{book.author}</div>}
+            {f.started && (
+              <div className="mt-2.5 max-w-[220px]">
+                <Ticks value={f.progress} n={24} height={7} />
+              </div>
+            )}
+          </div>
+        </div>
+        <dl className="grid grid-cols-2 gap-x-5 gap-y-3 sm:grid-cols-3 lg:grid-cols-4">
+          {f.facts.map(([k, v], i) => (
+            <motion.div key={k} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.04 + i * 0.03 }} className="min-w-0">
+              <dt className="truncate text-body-sm text-mute">{k}</dt>
+              <dd className="tabular mt-0.5 truncate text-body-md text-ink">{v}</dd>
+            </motion.div>
+          ))}
+          <div className="col-span-2 min-w-0">
+            <dt className="text-body-sm text-mute">Category</dt>
+            <dd className="mt-0.5">
+              <CategoryPicker book={book} cats={cats} />
+            </dd>
+          </div>
+        </dl>
+        <div className="flex flex-col gap-2 md:w-[210px] md:pr-8">
+          <Button className="w-full justify-center" onClick={f.open}>
+            {f.cta} <ArrowRight className="size-4" />
+          </Button>
+          {f.second && (
+            <Button variant="outline" className="w-full justify-center" onClick={f.second.run}>
+              {f.second.icon} <span className="truncate">{f.second.label}</span>
+            </Button>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/** On a phone, the same in a sheet. */
+function SpineDetail({ book, books, sessions, cats }: { book: Book; books: Book[]; sessions: Session[]; cats: Cats }) {
+  const f = useBookFacts(book, books, sessions)
   return (
     <div>
       <div className="flex items-end gap-3.5">
@@ -462,30 +639,35 @@ function SpineDetail({ book, books, sessions }: { book: Book; books: Book[]; ses
           <BookCover book={book} rounded="rounded-[3px]" />
         </div>
         <div className="min-w-0">
-          <div className="text-mono-eyebrow text-mute">{status}</div>
+          <div className="text-mono-eyebrow text-mute">{f.status}</div>
           <div className="mt-1 line-clamp-3 text-[17px] font-semibold leading-tight tracking-[-0.3px] text-ink">{book.title}</div>
           {book.author && <div className="mt-0.5 truncate text-body-sm text-mute">{book.author}</div>}
         </div>
       </div>
-      {started && (
+      {f.started && (
         <div className="mt-3.5">
-          <Ticks value={progress} n={30} height={8} />
+          <Ticks value={f.progress} n={30} height={8} />
         </div>
       )}
-      <div className="mt-3">{rows.map(([k, v]) => <Row key={k} k={k} v={v} />)}</div>
-      <Button className="mt-4 w-full justify-center" onClick={open}>
-        {cta} <ArrowRight className="size-4" />
+      <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3">
+        {f.facts.map(([k, v]) => (
+          <div key={k} className="min-w-0">
+            <dt className="truncate text-body-sm text-mute">{k}</dt>
+            <dd className="tabular mt-0.5 truncate text-body-md text-ink">{v}</dd>
+          </div>
+        ))}
+      </dl>
+      <div className="mt-4 flex items-center justify-between gap-3">
+        <span className="text-body-sm text-mute">Category</span>
+        <CategoryPicker book={book} cats={cats} />
+      </div>
+      <Button className="mt-4 w-full justify-center" onClick={f.open}>
+        {f.cta} <ArrowRight className="size-4" />
       </Button>
-      {book.status === 'queued' && place > 1 ? (
-        <Button variant="outline" className="mt-2 w-full justify-center" onClick={() => void reorderQueue([book.id, ...queued.filter((x) => x.id !== book.id).map((x) => x.id)])}>
-          Move to the front
+      {f.second && (
+        <Button variant="outline" className="mt-2 w-full justify-center" onClick={f.second.run}>
+          {f.second.icon} {f.second.label}
         </Button>
-      ) : (
-        !noFile && (
-          <Button variant="outline" className="mt-2 w-full justify-center" onClick={() => navigate(`/book/${book.id}`)}>
-            <NotebookPen className="size-4" /> {highlights ? `Notes & highlights · ${highlights}` : 'Details'}
-          </Button>
-        )
       )}
     </div>
   )

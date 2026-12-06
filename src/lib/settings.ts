@@ -33,6 +33,8 @@ export interface Settings {
   nightShiftTo: string
   /** Switched by hand while scheduled: holds until the schedule next changes over. */
   nightShiftOverride: { on: boolean; until: number } | null
+  /** Categories you picked for books (book id → category); books not in here get a guess (lib/categories.ts). */
+  bookCategories: Record<string, string>
 }
 
 const DEFAULTS: Settings = {
@@ -53,6 +55,7 @@ const DEFAULTS: Settings = {
   nightShiftFrom: '21:00',
   nightShiftTo: '07:00',
   nightShiftOverride: null,
+  bookCategories: {},
 }
 
 /**
@@ -83,7 +86,7 @@ export function getSettings() {
 }
 
 /** Settings that follow you across devices (theme stays per-device). */
-export const SYNCED_SETTINGS: (keyof Settings)[] = ['dailyGoalMinutes', 'pageTheme', 'keepAwake', 'autoHideChrome', 'showSessionTimer', 'chapterRecaps', 'recapSections', 'recapsOffBooks', 'welcomeScreen', 'substackGoalMinutes', 'totalGoalMinutes']
+export const SYNCED_SETTINGS: (keyof Settings)[] = ['dailyGoalMinutes', 'pageTheme', 'keepAwake', 'autoHideChrome', 'showSessionTimer', 'chapterRecaps', 'recapSections', 'recapsOffBooks', 'welcomeScreen', 'substackGoalMinutes', 'totalGoalMinutes', 'bookCategories']
 const META_KEY = 'irb-settings-meta'
 
 export function getSettingsMeta(): { updatedAt: number; dirty: boolean } {

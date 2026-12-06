@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { CountUp } from '../components/CountUp'
 import { useNavigate } from 'react-router'
-import { RotateCw, TrendingUp } from 'lucide-react'
+import { RotateCw } from 'lucide-react'
 import type { Book, HighlightColor, Session } from '../db/db'
 import type { Mark } from '../lib/marks'
 import { bookProgress } from '../db/books'
@@ -232,57 +232,6 @@ export function TimeChart({ buckets, grain, goal, highlights, total, change, bef
           </span>
         )}
       </div>
-    </Card>
-  )
-}
-
-// ── Insights in words ───────────────────────────────────────────────────
-
-export interface Insight {
-  a: string
-  b: string
-  c: string
-}
-
-export function InsightsCard({ items }: { items: Insight[] }) {
-  const [i, setI] = useState(0)
-  const it = items[i % Math.max(1, items.length)]
-  return (
-    <Card className="flex flex-col">
-      <div className="flex items-center justify-between">
-        <span className="inline-flex items-center gap-2 text-label-sm text-ink">
-          <TrendingUp className="size-4 text-mute" /> Insights
-        </span>
-        {items.length > 1 && (
-          <button onClick={() => setI((x) => x + 1)} className="inline-flex items-center gap-1.5 text-body-sm text-mute transition-colors hover:text-ink">
-            <RotateCw className="size-3.5" /> Another
-          </button>
-        )}
-      </div>
-      <p className="mt-5 text-[22px] leading-[1.35] tracking-[-0.3px] text-mute sm:text-[24px]">
-        {it ? (
-          <>
-            {it.a}
-            <b className="font-medium text-ink">{it.b}</b>
-            {it.c}
-          </>
-        ) : (
-          'Read a little more and insights about your reading show up here.'
-        )}
-      </p>
-      <div className="flex-1" />
-      {items.length > 1 && (
-        <div className="mt-5">
-          <div className="flex gap-1.5" aria-hidden="true">
-            {items.map((_, k) => (
-              <i key={k} className={`h-[3px] w-4 rounded-full ${k === i % items.length ? 'bg-ink' : 'bg-hairline'}`} />
-            ))}
-          </div>
-          <div className="mt-2 text-body-sm text-faint">
-            {(i % items.length) + 1} of {items.length}
-          </div>
-        </div>
-      )}
     </Card>
   )
 }

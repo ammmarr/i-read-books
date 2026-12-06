@@ -25,7 +25,7 @@ type View = 'books' | 'substack'
 type Sort = 'recent' | 'added' | 'title' | 'progress'
 /** The shelf of spines (by shelf or by colour), or the covers grid it replaced. */
 type Layout = Arrange | 'covers'
-const LAYOUTS: Layout[] = ['shelf', 'colour', 'covers']
+const LAYOUTS: Layout[] = ['shelf', 'category', 'colour', 'covers']
 
 const SORTS: { key: Sort; label: string }[] = [
   { key: 'recent', label: 'Recently read' },
@@ -110,7 +110,8 @@ export default function Library() {
   }, [books, filter, sort, query])
   // The book taken off the shelf: your pick while it's still there; otherwise the one you're reading, else the first.
   const [picked, setSelected] = useState<string | null>(null)
-  const selected = picked && books?.some((b) => b.id === picked) ? picked : (current?.id ?? books?.[0]?.id ?? null)
+  // Nothing is out until you pick a book.
+  const selected = picked && books?.some((b) => b.id === picked) ? picked : null
 
   if (!books || !reads) return <LibrarySkeleton />
   if (books.length === 0 && reads.length === 0) return <EmptyLibrary onAdd={pick} />
@@ -212,6 +213,7 @@ export default function Library() {
           ariaLabel="Arrange your books"
           options={[
             { value: 'shelf', label: 'Shelf', title: 'Reading and up next, then finished' },
+            { value: 'category', label: 'Category', title: 'A shelf for each category' },
             { value: 'colour', label: 'Colour', title: 'Every book by the colour of its spine' },
             { value: 'covers', label: 'Covers', title: 'Covers in a grid, sorted as you like' },
           ]}
