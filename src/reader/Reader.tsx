@@ -24,7 +24,8 @@ import { logShare, noteText, openXPost, xPostText } from '../lib/share'
 import { DefinePopover, type DefineTarget } from './DefinePopover'
 import { wordFrom } from '../lib/dictionary'
 import { placeOf, wordAtPoint } from './wordAt'
-import { extendSelectionOver, highlightsUnder, mergeRects, selectionBox, selectionPieces } from './selection'
+import { extendSelectionOver, highlightsUnder, mergeRects, selectionBox, selectionPieces, selectionText } from './selection'
+import { OWN_SELECTION_EVENT, attachOwnSelection, clearSelection, getRange, hasSelection, isDragging } from './ownSelection'
 import { ReaderSidebar, type SidebarTab } from './ReaderSidebar'
 import { ReaderSettings } from './ReaderSettings'
 import { SearchPanel } from './SearchPanel'
@@ -570,7 +571,7 @@ function ReaderView({ book, doc, openAt, onReflow }: { book: Book; doc: PDFDocum
         ratio: 1,
       }
       inner.style.transformOrigin = `${el.scrollLeft + pinch.cx}px ${el.scrollTop + pinch.cy}px`
-      window.getSelection()?.removeAllRanges()
+      clearSelection()
     }
     const move = (e: TouchEvent) => {
       if (!pinch || e.touches.length !== 2) return
@@ -1203,12 +1204,21 @@ function ReaderView({ book, doc, openAt, onReflow }: { book: Book; doc: PDFDocum
 
   const refreshSelection = useCallback(() => {
     const el = content.current
-    const sel = window.getSelection()
-    if (!el || !sel || sel.isCollapsed || !sel.rangeCount || !el.contains(sel.anchorNode)) return setSelAnchor(null)
+    const range = getRange()
+    // While a finger is still moving an end, the toolbar waits.
+    if (!el || !range || isDragging() || !el.contains(range.startContainer)) return setSelAnchor(null)
     const box = selectionBox()
     const under = box ? highlightsUnder(selectionPieces(el), highlightsRef.current) : []
-    setSelAnchor(box ? { rect: box, below: touch, word: wordFrom(sel.toString()), under } : null)
+    setSelAnchor(box ? { rect: box, below: touch, word: wordFrom(selectionText()), under } : null)
   }, [touch])
+
+  // Touch and pen select with the reader's own selection (the browser's jumps to the end of the page).
+  useEffect(() => {
+    const root = content.current
+    const el = scroller.current
+    if (!root || !el) return
+    return attachOwnSelection(root, el)
+  }, [])
 
   // ── A word's meaning ──────────────────────────────────────────────────
   // Hold Shift: the words underline, the one under the mouse turns blue, and
@@ -1308,10 +1318,18 @@ function ReaderView({ book, doc, openAt, onReflow }: { book: Book; doc: PDFDocum
       if (pointerDown.current) return
       t = setTimeout(refreshSelection, touch ? 220 : 60)
     }
+    // Ours tells the reader straight away when a drag ends (no waiting for the finger to settle).
+    const onOwn = () => {
+      clearTimeout(t)
+      if (isDragging()) return setSelAnchor(null)
+      t = setTimeout(refreshSelection, 30)
+    }
     document.addEventListener('selectionchange', onChange)
+    document.addEventListener(OWN_SELECTION_EVENT, onOwn)
     return () => {
       clearTimeout(t)
       document.removeEventListener('selectionchange', onChange)
+      document.removeEventListener(OWN_SELECTION_EVENT, onOwn)
     }
   }, [refreshSelection, touch])
 
@@ -1350,7 +1368,7 @@ function ReaderView({ book, doc, openAt, onReflow }: { book: Book; doc: PDFDocum
         await db.highlights.bulkAdd(made)
       })
       const box = selectionBox()
-      window.getSelection()?.removeAllRanges()
+      clearSelection()
       setSelAnchor(null)
       const plan = strokePlan(made)
       setFresh(plan.starts)
@@ -1368,7 +1386,7 @@ function ReaderView({ book, doc, openAt, onReflow }: { book: Book; doc: PDFDocum
   const removeHighlights = useCallback(
     async (hs: Highlight[]) => {
       if (!hs.length) return
-      window.getSelection()?.removeAllRanges()
+      clearSelection()
       setSelAnchor(null)
       setActive(null)
       await db.highlights.bulkDelete(hs.map((h) => h.id))
@@ -1393,9 +1411,9 @@ function ReaderView({ book, doc, openAt, onReflow }: { book: Book; doc: PDFDocum
     (to: ShareTo) => {
       const root = content.current
       const text = root ? selectionPieces(root).map((p) => p.text).join(' ') : ''
-      shareQuote(text || window.getSelection()?.toString() || '', to)
+      shareQuote(text || selectionText(), to)
       if (to === 'substack') {
-        window.getSelection()?.removeAllRanges()
+        clearSelection()
         setSelAnchor(null)
       }
     },
@@ -1403,10 +1421,10 @@ function ReaderView({ book, doc, openAt, onReflow }: { book: Book; doc: PDFDocum
   )
 
   const copySelection = useCallback(async () => {
-    const t = window.getSelection()?.toString().replace(/\s+/g, ' ').trim()
+    const t = selectionText()
     if (!t) return
     await navigator.clipboard?.writeText(t).catch(() => {})
-    window.getSelection()?.removeAllRanges()
+    clearSelection()
     setSelAnchor(null)
     toast({ id: 'copy', message: 'Copied to clipboard', duration: 1500 })
   }, [toast])
@@ -1430,7 +1448,7 @@ function ReaderView({ book, doc, openAt, onReflow }: { book: Book; doc: PDFDocum
   )
 
   // Taps: open a highlight, double-tap to zoom, single tap toggles chrome.
-  const tap = useRef<{ x: number; y: number; t: number; type: string } | null>(null)
+  const tap = useRef<{ x: number; y: number; t: number; type: string; had?: boolean } | null>(null)
   const lastTap = useRef<{ x: number; y: number; t: number } | null>(null)
   const singleTapTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
 
@@ -1446,7 +1464,7 @@ function ReaderView({ book, doc, openAt, onReflow }: { book: Book; doc: PDFDocum
       tap.current = null
       return
     }
-    tap.current = { x: e.clientX, y: e.clientY, t: performance.now(), type: e.pointerType }
+    tap.current = { x: e.clientX, y: e.clientY, t: performance.now(), type: e.pointerType, had: e.pointerType !== 'mouse' && hasSelection() }
   }
 
   const onPointerUp = (e: React.PointerEvent) => {
@@ -1469,7 +1487,13 @@ function ReaderView({ book, doc, openAt, onReflow }: { book: Book; doc: PDFDocum
     if (!start) return
     const moved = Math.hypot(e.clientX - start.x, e.clientY - start.y)
     if (moved > 10 || performance.now() - start.t > 350) return
-    if (!window.getSelection()?.isCollapsed) return
+    // A finger's tap with text selected: let go of it, nothing else.
+    if (start.had) {
+      clearSelection()
+      setSelAnchor(null)
+      return
+    }
+    if (hasSelection()) return
 
     const hit = highlightAt(e.clientX, e.clientY, e.target)
     if (hit) {
@@ -1729,7 +1753,7 @@ function ReaderView({ book, doc, openAt, onReflow }: { book: Book; doc: PDFDocum
         case 'Escape':
           if (searchOpen) closeSearch()
           else if (selAnchor) {
-            window.getSelection()?.removeAllRanges()
+            clearSelection()
             setSelAnchor(null)
           } else setChrome((c) => !c)
           break
@@ -1968,7 +1992,7 @@ function ReaderView({ book, doc, openAt, onReflow }: { book: Book; doc: PDFDocum
         onRemove={selAnchor?.under?.length ? () => removeHighlights(selAnchor.under!) : undefined}
         onDefine={
           selAnchor?.word
-            ? () => setDefineAt({ word: selAnchor.word!, rect: selAnchor.rect, below: selAnchor.below, source: sourceOf(window.getSelection()?.anchorNode, selAnchor.word!) })
+            ? () => setDefineAt({ word: selAnchor.word!, rect: selAnchor.rect, below: selAnchor.below, source: sourceOf(getRange()?.startContainer, selAnchor.word!) })
             : undefined
         }
       />

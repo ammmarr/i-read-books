@@ -498,3 +498,14 @@
     pointer-events: none !important;
   }
 }
+
+/* Touch and pen: the reader selects (ownSelection.ts), so the browser doesn't
+   start its own selection or menu from a long press. */
+.irb-touch-select {
+  -webkit-touch-callout: none;
+  .textLayer :is(span, br) {
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
+}

@@ -32,7 +32,8 @@ function startDrag() {
 export function guardSelection(layer: HTMLElement, end: HTMLElement) {
   layers.set(layer, end)
   const ac = new AbortController()
-  layer.addEventListener('pointerdown', (e) => e.isPrimary && (e.pointerType === 'mouse' ? e.button === 0 : true) && startDrag(), { signal: ac.signal })
+  // The mouse only: touch and pen select with the reader's own selection (ownSelection.ts).
+  layer.addEventListener('pointerdown', (e) => e.isPrimary && e.pointerType === 'mouse' && e.button === 0 && startDrag(), { signal: ac.signal })
   if (dragging) layer.classList.add('selecting')
   listen()
   return () => {

@@ -474,6 +474,36 @@ export class EpubScroller extends EventTarget {
     `
   }
 
+  /**
+   * A page can only show what fits in it. Text the browser can't carry on to the
+   * next page is cut off at the bottom: a box laid out as one piece (inline-block,
+   * its own scrolling) or given a fixed height by the book, taller than a page.
+   * Those are made ordinary boxes, which flow on over the pages like the rest.
+   * (Run in the frame that counts the pages and in the ones that show them, so
+   * the two agree.)
+   */
+  private unblock(doc: Document) {
+    if (this.fixed || !doc.body) return
+    const max = this.geo.textH
+    const skip = new Set(['IMG', 'SVG', 'VIDEO', 'CANVAS', 'MATH', 'IFRAME', 'OBJECT', 'svg', 'img'])
+    const view = doc.defaultView
+    if (!view) return
+    for (const el of doc.body.querySelectorAll<HTMLElement>('*')) {
+      if (skip.has(el.tagName) || el.closest('svg, math')) continue
+      const tall = el.offsetHeight > max - 1
+      const spills = el.clientHeight > 0 && el.scrollHeight > el.clientHeight + 2
+      if (!tall && !spills) continue
+      const cs = view.getComputedStyle(el)
+      if (cs.display.startsWith('inline-') || cs.display === 'flow-root') el.style.setProperty('display', 'block', 'important')
+      if (cs.overflowY !== 'visible' || cs.overflowX !== 'visible') el.style.setProperty('overflow', 'visible', 'important')
+      if (spills) {
+        el.style.setProperty('height', 'auto', 'important')
+        el.style.setProperty('max-height', 'none', 'important')
+      }
+      if (cs.position === 'absolute' || cs.position === 'fixed') el.style.setProperty('position', 'static', 'important')
+    }
+  }
+
   /** Fixed-layout pages keep their design: only what lets them sit in the frame. */
   private fixedCss() {
     return `
@@ -490,6 +520,7 @@ export class EpubScroller extends EventTarget {
       ;(doc.head ?? doc.documentElement).append(st)
     }
     st.textContent = this.fixed ? this.fixedCss() : this.docCss()
+    this.unblock(doc)
     const root = doc.documentElement
     if (!root.lang) root.lang = ([this.book.metadata?.language].flat()[0] as string | undefined) ?? ''
     if (!root.dir && this.book.dir) root.dir = this.book.dir

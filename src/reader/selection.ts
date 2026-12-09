@@ -1,5 +1,6 @@
 import type { Highlight, NormRect } from '../db/db'
 import { toNorm } from './PageView'
+import { getRange, replaceRange } from './ownSelection'
 
 export interface PagePiece {
   page: number
@@ -39,11 +40,16 @@ function textOfRange(range: Range) {
   return out
 }
 
+/** The selection's text, with spaces where lines break. */
+export function selectionText() {
+  const r = getRange()
+  return r ? cleanText(textOfRange(r)) : ''
+}
+
 /** Split the current selection into per-page pieces with normalised rects. */
 export function selectionPieces(root: HTMLElement): PagePiece[] {
-  const sel = window.getSelection()
-  if (!sel || sel.isCollapsed || !sel.rangeCount) return []
-  const range = sel.getRangeAt(0)
+  const range = getRange()
+  if (!range) return []
   if (!root.contains(range.commonAncestorContainer)) return []
 
   const pages = Array.from(root.querySelectorAll<HTMLElement>('[data-page]')).filter((p) => range.intersectsNode(p))
@@ -68,9 +74,9 @@ export function selectionPieces(root: HTMLElement): PagePiece[] {
 
 /** Bounding box (client coords) of the current selection, for anchoring the toolbar. */
 export function selectionBox(): DOMRect | null {
-  const sel = window.getSelection()
-  if (!sel || sel.isCollapsed || !sel.rangeCount) return null
-  const rects = Array.from(sel.getRangeAt(0).getClientRects()).filter((r) => r.width > 1 && r.height > 1 && r.height < 200)
+  const range = getRange()
+  if (!range) return null
+  const rects = Array.from(range.getClientRects()).filter((r) => r.width > 1 && r.height > 1 && r.height < 200)
   if (!rects.length) return null
   const l = Math.min(...rects.map((r) => r.left)), t = Math.min(...rects.map((r) => r.top))
   const rr = Math.max(...rects.map((r) => r.right)), b = Math.max(...rects.map((r) => r.bottom))
@@ -108,9 +114,9 @@ function caretAt(x: number, y: number): { node: Node; offset: number } | null {
  * them. False if a highlight's ends couldn't be found on screen.
  */
 export function extendSelectionOver(root: HTMLElement, hs: Highlight[]): boolean {
-  const sel = window.getSelection()
-  if (!sel?.rangeCount) return false
-  const range = sel.getRangeAt(0).cloneRange()
+  const current = getRange()
+  if (!current) return false
+  const range = current.cloneRange()
   let ok = true
   for (const h of hs) {
     const pageEl = root.querySelector<HTMLElement>(`[data-page="${h.page}"]`)
@@ -132,8 +138,7 @@ export function extendSelectionOver(root: HTMLElement, hs: Highlight[]): boolean
     if (range.comparePoint(s!.node, s!.offset) < 0) range.setStart(s!.node, s!.offset)
     if (range.comparePoint(e!.node, e!.offset) > 0) range.setEnd(e!.node, e!.offset)
   }
-  sel.removeAllRanges()
-  sel.addRange(range)
+  replaceRange(range)
   return ok
 }
 
