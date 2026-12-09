@@ -136,8 +136,11 @@ export function TimeChart({ buckets, grain, goal, highlights, total, change, bef
   // Every bar sits in the middle of its column, and so does its point on the line.
   const at = (i: number) => ((i + 0.5) / n) * 100
   const pts = avg.slice(0, live >= 0 ? live : n).map((m, i): [number, number] => [(at(i) / 100) * W, H - (m / top) * H])
-  const line = smooth(pts, H)
-  const area = pts.length > 1 ? `${line} L${pts[pts.length - 1][0].toFixed(1)},${H} L${pts[0][0].toFixed(1)},${H} Z` : ''
+  // The line runs edge to edge: flat from the left edge to the first point, and the last full
+  // average held across the unfinished one to the right edge.
+  const drawn: [number, number][] = pts.length ? [[0, pts[0][1]], ...pts, [W, pts[pts.length - 1][1]]] : []
+  const line = smooth(drawn, H)
+  const area = pts.length ? `${line} L${W},${H} L0,${H} Z` : ''
   const marks = [...new Set([0, 1, 2, 3, 4].map((k) => Math.round((k * (n - 1)) / 4)))]
   const b = hover != null ? buckets[hover] : null
   const left = hover != null ? at(hover) : 0
@@ -183,7 +186,7 @@ export function TimeChart({ buckets, grain, goal, highlights, total, change, bef
             </linearGradient>
           </defs>
           {area && <path key={`a${grain}${n}`} d={area} fill="url(#insights-area)" className="ir-fade" style={{ '--d': '700ms' } as CSSProperties} />}
-          {pts.length > 1 && <path key={`l${grain}${n}`} d={line} pathLength={1} fill="none" stroke="var(--color-body)" strokeWidth="1.6" vectorEffect="non-scaling-stroke" className="ir-draw" />}
+          {pts.length > 0 && <path key={`l${grain}${n}`} d={line} pathLength={1} fill="none" stroke="var(--color-body)" strokeWidth="1.6" vectorEffect="non-scaling-stroke" className="ir-draw" />}
         </svg>
         {goal > 0 && goal / 60 <= top && (
           <div className="pointer-events-none absolute inset-x-0 border-t border-dashed border-faint/60" style={{ top: `${(1 - goal / 60 / top) * 100}%` }}>
