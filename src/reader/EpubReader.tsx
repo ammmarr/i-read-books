@@ -62,6 +62,8 @@ interface TypePrefs {
   /** Pages across the whole screen (Ctrl F), not a comfortable column. */
   wide: boolean
 }
+/** The most locations one screen can show (big screen, small text): a guard on counting pages read. */
+const MAX_LOCS_PER_SCREEN = 6
 const TYPE_KEY = 'irb-epub-type-3'
 const TYPE_DEFAULT: TypePrefs = { size: 100, wide: false }
 function loadType(): TypePrefs {
@@ -474,8 +476,11 @@ export function EpubReader({ book, ebook, openAt }: { book: Book; ebook: Foliate
   }, [book.id])
   const onPageRead = useCallback(
     (page: number) => {
-      // The whole screen counts: every location it shows.
-      const end = Math.max(page, (locRef.current?.location.next ?? page + 1) - 1)
+      // The whole screen counts: every location it shows. Only while that screen is still the one
+      // up (a jump just before the timer fired would count everything up to where it went), and
+      // never more than a screenful (a page of tiny text holds a few locations, not hundreds).
+      const l = locRef.current?.location
+      const end = l && l.current === page ? Math.min(page + MAX_LOCS_PER_SCREEN, Math.max(page, l.next - 1)) : page
       let grew = false
       for (let p = page; p <= end; p++) if (!readSet.current.has(p)) (readSet.current.add(p), (grew = true))
       if (!grew) return

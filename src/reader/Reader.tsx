@@ -533,22 +533,67 @@ function ReaderView({ book, doc, openAt, onReflow }: { book: Book; doc: PDFDocum
     zoomTo(view.mode === 'width' ? { mode: 'auto', zoom: scale } : { mode: 'width', zoom: scale })
   }, [view.mode, scale, zoomTo])
 
-  // Ctrl/⌘ + wheel and trackpad pinch (which browsers report as ctrl+wheel).
+  // Ctrl/⌘ + wheel and a laptop trackpad's pinch (which browsers report as ctrl+wheel).
+  // Like a finger pinch: the pages scale smoothly while it goes on (redrawing them on every
+  // small step is too slow on a real book), then are drawn sharp at the new size once it stops.
   useEffect(() => {
     const el = scroller.current
-    if (!el) return
+    const inner = content.current
+    if (!el || !inner) return
+    let live: { ratio: number; x: number; y: number } | null = null
+    let done: ReturnType<typeof setTimeout> | undefined
+    const commit = () => {
+      const p = live
+      live = null
+      if (!p) return
+      if (Math.abs(p.ratio - 1) < 0.01) {
+        inner.style.transform = ''
+        inner.style.transformOrigin = ''
+        return
+      }
+      zoomTo({ mode: 'custom', zoom: scaleRef.current * p.ratio }, { x: p.x, y: p.y })
+    }
     const onWheel = (e: WheelEvent) => {
       if (!e.ctrlKey && !e.metaKey) return
       e.preventDefault()
       const r = el.getBoundingClientRect()
+      if (!live) {
+        live = { ratio: 1, x: e.clientX - r.left, y: e.clientY - r.top }
+        inner.style.transformOrigin = `${el.scrollLeft + live.x}px ${el.scrollTop + live.y}px`
+        clearSelection()
+      }
       // Mouse wheels send ~100 per notch, trackpad pinches send small deltas:
       // capping keeps a notch at ~15% while pinches stay smooth.
       const dy = e.deltaMode === 1 ? e.deltaY * 20 : e.deltaY
       const factor = Math.exp(-Math.sign(dy) * Math.min(Math.abs(dy), 40) * 0.0035)
-      zoomTo({ mode: 'custom', zoom: scaleRef.current * factor }, { x: e.clientX - r.left, y: e.clientY - r.top })
+      const target = Math.max(MIN_SCALE, Math.min(MAX_SCALE, scaleRef.current * live.ratio * factor))
+      live.ratio = target / scaleRef.current
+      inner.style.transform = `scale(${live.ratio})`
+      clearTimeout(done)
+      done = setTimeout(commit, 180)
+    }
+    // Safari on a Mac sends its own pinch events instead.
+    let g0 = 1
+    const gStart = (e: Event) => {
+      e.preventDefault()
+      g0 = 1
+    }
+    const gChange = (e: Event) => {
+      e.preventDefault()
+      const ge = e as Event & { scale: number; clientX: number; clientY: number }
+      const step = ge.scale / g0
+      g0 = ge.scale
+      onWheel(new WheelEvent('wheel', { ctrlKey: true, deltaY: -Math.log(step) / 0.0035, clientX: ge.clientX, clientY: ge.clientY, cancelable: true }))
     }
     el.addEventListener('wheel', onWheel, { passive: false })
-    return () => el.removeEventListener('wheel', onWheel)
+    el.addEventListener('gesturestart', gStart)
+    el.addEventListener('gesturechange', gChange)
+    return () => {
+      clearTimeout(done)
+      el.removeEventListener('wheel', onWheel)
+      el.removeEventListener('gesturestart', gStart)
+      el.removeEventListener('gesturechange', gChange)
+    }
   }, [zoomTo])
   const scaleRef = useRef(scale)
   scaleRef.current = scale
