@@ -263,26 +263,13 @@ export function ReflowReader({ book, doc, onExit }: { book: Book; doc: PDFDocume
     return () => window.removeEventListener('keydown', onKey)
   }, [changePref, prefs.size, settingsOpen, onExit])
 
-  // Text size from Ctrl + wheel (a trackpad pinch too); a two-finger pinch on a screen zooms the view.
-  const sizeRef = useRef(prefs.size)
-  sizeRef.current = prefs.size
+  // A pinch (two fingers, or a trackpad's Ctrl + wheel): the ordinary zoom (the page gets bigger, the text keeps its lines).
   useEffect(() => {
     const el = scroller.current
     if (!el) return
-    const clamp = (n: number) => Math.max(SIZE_MIN, Math.min(SIZE_MAX, Math.round(n * 2) / 2))
-    const onWheel = (e: WheelEvent) => {
-      if (!e.ctrlKey) return
-      e.preventDefault()
-      changePref({ size: clamp(sizeRef.current * Math.exp(-e.deltaY * 0.01)) })
-    }
-    el.addEventListener('wheel', onWheel, { passive: false })
-    // Two fingers: the ordinary zoom (the page gets bigger, the text keeps its lines).
     const vz = attachViewZoom(el)
-    return () => {
-      el.removeEventListener('wheel', onWheel)
-      vz.detach()
-    }
-  }, [changePref])
+    return () => vz.detach()
+  }, [])
 
   // The page doesn't lose its place when the screen is rotated or resized.
   useEffect(() => {

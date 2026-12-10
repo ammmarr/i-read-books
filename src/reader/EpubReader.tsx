@@ -570,7 +570,7 @@ export function EpubReader({ book, ebook, openAt }: { book: Book; ebook: Foliate
   useEffect(() => {
     const el = new EpubScroller(host.current!, ebook, lookRef.current)
     viewRef.current = el
-    // Two fingers: the ordinary zoom (the page gets bigger, the text keeps its lines).
+    // A pinch (two fingers, or a trackpad's Ctrl + wheel): the ordinary zoom (the page gets bigger, the text keeps its lines).
     const vz = attachViewZoom(host.current!)
     let alive = true
 
@@ -610,16 +610,6 @@ export function EpubReader({ book, ebook, openAt }: { book: Book; ebook: Foliate
     const noteClosing = () => {
       closing = live.current.popOpen()
     }
-    // Ctrl + wheel (and a trackpad pinch, which sends many small ones): text size.
-    let wheeled = 0
-    const onZoomWheel = (w: WheelEvent) => {
-      if (!w.ctrlKey && !w.metaKey) return
-      w.preventDefault()
-      wheeled += w.deltaMode === 1 ? w.deltaY * 20 : w.deltaY
-      if (Math.abs(wheeled) < 40) return
-      zoomRef.current(wheeled < 0 ? 1 : -1)
-      wheeled = 0
-    }
     let lastMove = 0
     const onDocLoad = (e: Event) => {
       const { doc, index } = (e as CustomEvent<{ doc: Document; index: number }>).detail
@@ -656,7 +646,6 @@ export function EpubReader({ book, ebook, openAt }: { book: Book; ebook: Foliate
       doc.addEventListener('pointermove', (m: PointerEvent) => mouseMoved.current(m, doc.defaultView?.frameElement?.getBoundingClientRect().top ?? 0))
       vz.listen(doc)
       doc.addEventListener('keydown', (k) => keyRef.current(k))
-      doc.addEventListener('wheel', onZoomWheel, { passive: false })
       // A tap: the word's meaning when looking words up; else the bars (a highlight under it opens instead).
       doc.addEventListener('click', (c: MouseEvent) => {
         if ((c.target as Element | null)?.closest?.('a[href]')) return
@@ -683,7 +672,6 @@ export function EpubReader({ book, ebook, openAt }: { book: Book; ebook: Foliate
     // The desk and a page's margins are outside the page frames, so they get the same treatment here.
     const onDeskInput = () => touched()
     for (const ev of ['pointerdown', 'wheel', 'touchstart']) el.el.addEventListener(ev, onDeskInput, { passive: true })
-    el.el.addEventListener('wheel', onZoomWheel, { passive: false })
     el.el.addEventListener('pointerdown', noteClosing)
     el.el.addEventListener('click', () => {
       const was = closing

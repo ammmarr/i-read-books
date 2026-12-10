@@ -43,12 +43,32 @@ export function attachViewZoom(target: HTMLElement, onChange?: (z: number) => vo
   }
 
   /** A touch's place on the screen (a touch in a book page's frame is in the frame's own, unzoomed, units). */
-  const screenOf = (doc: Document, t: Touch): [number, number] => {
+  const screenOf = (doc: Document, t: { clientX: number; clientY: number }): [number, number] => {
     const frame = doc.defaultView?.frameElement as HTMLElement | null | undefined
     if (!frame) return [t.clientX, t.clientY]
     const r = frame.getBoundingClientRect()
     const s = frame.offsetWidth ? r.width / frame.offsetWidth : 1
     return [r.left + t.clientX * s, r.top + t.clientY * s]
+  }
+  /** How many screen pixels one of this document's pixels is (a book page's frame is drawn zoomed). */
+  const unitOf = (doc: Document) => {
+    const frame = doc.defaultView?.frameElement as HTMLElement | null | undefined
+    return frame?.offsetWidth ? frame.getBoundingClientRect().width / frame.offsetWidth : 1
+  }
+
+  /** Zoom by `factor` around a point on the screen (the pointer): that spot stays under it. */
+  const zoomAt = (factor: number, x: number, y: number) => {
+    const pr = parent?.getBoundingClientRect()
+    const mx = x - (pr?.left ?? 0)
+    const my = y - (pr?.top ?? 0)
+    const cx = (mx - tx) / z
+    const cy = (my - ty) / z
+    z = Math.max(1, Math.min(MAX, z * factor))
+    if (z < 1.02) z = 1
+    tx = z === 1 ? 0 : mx - cx * z
+    ty = z === 1 ? 0 : my - cy * z
+    clampPan()
+    apply()
   }
 
   let pinch: { d0: number; z0: number; cx: number; cy: number } | null = null
@@ -108,6 +128,41 @@ export function attachViewZoom(target: HTMLElement, onChange?: (z: number) => vo
       if (e.touches.length === 1 && z > 1) slide = { x: screenOf(doc, e.touches[0])[0] }
       else if (!e.touches.length) slide = null
     }
+    // A laptop: a trackpad pinch arrives as Ctrl + wheel (so does Ctrl + a mouse wheel). Zoomed in,
+    // swiping sideways (or Shift + wheel) moves the view sideways; up and down scrolls the book.
+    const wheel = (e: WheelEvent) => {
+      const u = unitOf(doc)
+      const line = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault()
+        const [x, y] = screenOf(doc, e)
+        zoomAt(Math.exp((-e.deltaY * line) / 120), x, y)
+        return
+      }
+      if (z === 1) return
+      const dx = (e.shiftKey && !e.deltaX ? e.deltaY : e.deltaX) * line * u
+      if (!dx) return
+      e.preventDefault()
+      tx -= dx
+      clampPan()
+      apply()
+    }
+    // Safari on a Mac sends its own pinch events instead.
+    let g0 = 1
+    const gStart = (e: Event) => {
+      e.preventDefault()
+      g0 = 1
+    }
+    const gChange = (e: Event) => {
+      e.preventDefault()
+      const ge = e as Event & { scale: number; clientX: number; clientY: number }
+      const [x, y] = screenOf(doc, ge)
+      zoomAt(ge.scale / g0, x, y)
+      g0 = ge.scale
+    }
+    t.addEventListener('wheel', wheel as EventListener, { passive: false, signal })
+    t.addEventListener('gesturestart', gStart, { signal })
+    t.addEventListener('gesturechange', gChange, { signal })
     t.addEventListener('touchstart', start as EventListener, { passive: true, signal })
     t.addEventListener('touchmove', move as EventListener, { passive: false, signal })
     t.addEventListener('touchend', end as EventListener, { passive: true, signal })
