@@ -19,6 +19,7 @@ import { useReadingSession } from './useReadingSession'
 import { StillReading } from './StillReading'
 import { ReadingClock } from './ReadingClock'
 import { ReaderIsland } from './ReaderIsland'
+import { attachViewZoom } from './viewZoom'
 
 /**
  * Reading view for a PDF: its text set again as a calm column — your size, line
@@ -262,7 +263,7 @@ export function ReflowReader({ book, doc, onExit }: { book: Book; doc: PDFDocume
     return () => window.removeEventListener('keydown', onKey)
   }, [changePref, prefs.size, settingsOpen, onExit])
 
-  // Zoom the text like a page: Ctrl + wheel (a trackpad pinch too) and a two-finger pinch.
+  // Text size from Ctrl + wheel (a trackpad pinch too); a two-finger pinch on a screen zooms the view.
   const sizeRef = useRef(prefs.size)
   sizeRef.current = prefs.size
   useEffect(() => {
@@ -274,27 +275,12 @@ export function ReflowReader({ book, doc, onExit }: { book: Book; doc: PDFDocume
       e.preventDefault()
       changePref({ size: clamp(sizeRef.current * Math.exp(-e.deltaY * 0.01)) })
     }
-    let d0 = 0
-    let s0 = 0
-    const dist = (t: TouchList) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY)
-    const onStart = (e: TouchEvent) => {
-      if (e.touches.length === 2) (d0 = dist(e.touches)), (s0 = sizeRef.current)
-    }
-    const onMove = (e: TouchEvent) => {
-      if (e.touches.length !== 2 || !d0) return
-      e.preventDefault()
-      changePref({ size: clamp((s0 * dist(e.touches)) / d0) })
-    }
-    const onEnd = () => (d0 = 0)
     el.addEventListener('wheel', onWheel, { passive: false })
-    el.addEventListener('touchstart', onStart, { passive: true })
-    el.addEventListener('touchmove', onMove, { passive: false })
-    el.addEventListener('touchend', onEnd)
+    // Two fingers: the ordinary zoom (the page gets bigger, the text keeps its lines).
+    const vz = attachViewZoom(el)
     return () => {
       el.removeEventListener('wheel', onWheel)
-      el.removeEventListener('touchstart', onStart)
-      el.removeEventListener('touchmove', onMove)
-      el.removeEventListener('touchend', onEnd)
+      vz.detach()
     }
   }, [changePref])
 

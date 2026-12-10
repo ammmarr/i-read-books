@@ -31,6 +31,7 @@ import { SearchPanel } from './SearchPanel'
 import { ElsewherePill, GoToPage, leaveReader, PlacePill, SectionScrubber, BookmarkRibbon } from './ReaderControls'
 import type { Match } from './textIndex'
 import { sentenceAround } from './wordAt'
+import { attachViewZoom } from './viewZoom'
 import type { OpenAt } from './Reader'
 
 // ── How it looks ────────────────────────────────────────────────────────
@@ -119,8 +120,11 @@ const asRange = (doc: Document, x: Range | Element) => {
 }
 /** A rectangle inside a book page, in the app's coordinates. */
 function toApp(doc: Document, r: DOMRect) {
-  const f = doc.defaultView?.frameElement?.getBoundingClientRect()
-  return new DOMRect(r.left + (f?.left ?? 0), r.top + (f?.top ?? 0), r.width, r.height)
+  const frame = doc.defaultView?.frameElement as HTMLElement | null | undefined
+  const f = frame?.getBoundingClientRect()
+  // Zoomed in (a pinch), the page is drawn bigger than its own units.
+  const s = frame?.offsetWidth && f ? f.width / frame.offsetWidth : 1
+  return new DOMRect(r.left * s + (f?.left ?? 0), r.top * s + (f?.top ?? 0), r.width * s, r.height * s)
 }
 /** The part of a range on the page this frame is showing (a selection can run on into columns you can't see), in the app's coordinates. */
 function visibleBox(doc: Document, range: Range) {
@@ -566,6 +570,8 @@ export function EpubReader({ book, ebook, openAt }: { book: Book; ebook: Foliate
   useEffect(() => {
     const el = new EpubScroller(host.current!, ebook, lookRef.current)
     viewRef.current = el
+    // Two fingers: the ordinary zoom (the page gets bigger, the text keeps its lines).
+    const vz = attachViewZoom(host.current!)
     let alive = true
 
     const onRelocate = (e: Event) => {
@@ -604,7 +610,7 @@ export function EpubReader({ book, ebook, openAt }: { book: Book; ebook: Foliate
     const noteClosing = () => {
       closing = live.current.popOpen()
     }
-    // Ctrl + wheel (and a trackpad pinch, which sends many small ones): text size, as zoom is in the PDF reader.
+    // Ctrl + wheel (and a trackpad pinch, which sends many small ones): text size.
     let wheeled = 0
     const onZoomWheel = (w: WheelEvent) => {
       if (!w.ctrlKey && !w.metaKey) return
@@ -613,32 +619,6 @@ export function EpubReader({ book, ebook, openAt }: { book: Book; ebook: Foliate
       if (Math.abs(wheeled) < 40) return
       zoomRef.current(wheeled < 0 ? 1 : -1)
       wheeled = 0
-    }
-    // Two fingers: text size, once they lift (laying the book out again is too much to do per frame).
-    const pinchOn = (t: Document | HTMLElement) => {
-      let from = 0
-      let ratio = 1
-      const apart = (e: TouchEvent) => Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY)
-      const down = (e: Event) => {
-        const te = e as TouchEvent
-        if (te.touches.length !== 2) return
-        from = apart(te)
-        ratio = 1
-      }
-      const move = (e: Event) => {
-        const te = e as TouchEvent
-        if (from && te.touches.length === 2) ratio = apart(te) / from
-      }
-      const done = () => {
-        if (!from) return
-        from = 0
-        const steps = Math.round((ratio - 1) * 4)
-        if (steps) zoomRef.current(steps)
-      }
-      t.addEventListener('touchstart', down, { passive: true })
-      t.addEventListener('touchmove', move, { passive: true })
-      t.addEventListener('touchend', done, { passive: true })
-      t.addEventListener('touchcancel', done, { passive: true })
     }
     let lastMove = 0
     const onDocLoad = (e: Event) => {
@@ -674,7 +654,7 @@ export function EpubReader({ book, ebook, openAt }: { book: Book; ebook: Foliate
         active()
       })
       doc.addEventListener('pointermove', (m: PointerEvent) => mouseMoved.current(m, doc.defaultView?.frameElement?.getBoundingClientRect().top ?? 0))
-      pinchOn(doc)
+      vz.listen(doc)
       doc.addEventListener('keydown', (k) => keyRef.current(k))
       doc.addEventListener('wheel', onZoomWheel, { passive: false })
       // A tap: the word's meaning when looking words up; else the bars (a highlight under it opens instead).
@@ -704,7 +684,6 @@ export function EpubReader({ book, ebook, openAt }: { book: Book; ebook: Foliate
     const onDeskInput = () => touched()
     for (const ev of ['pointerdown', 'wheel', 'touchstart']) el.el.addEventListener(ev, onDeskInput, { passive: true })
     el.el.addEventListener('wheel', onZoomWheel, { passive: false })
-    pinchOn(el.el)
     el.el.addEventListener('pointerdown', noteClosing)
     el.el.addEventListener('click', () => {
       const was = closing
@@ -763,6 +742,7 @@ export function EpubReader({ book, ebook, openAt }: { book: Book; ebook: Foliate
     return () => {
       alive = false
       cancelAnimationFrame(scrollRaf)
+      vz.detach()
       el.removeEventListener('relocate', onRelocate)
       el.removeEventListener('load', onDocLoad)
       el.removeEventListener('show-annotation', onShowAnnotation)
